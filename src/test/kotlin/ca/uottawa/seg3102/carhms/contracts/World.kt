@@ -48,7 +48,7 @@ class World {
     val memberFactory = object : MemberFactory {
         override fun create(data: NewMember) = Member(UUID.randomUUID(), data.email, data.fullName,
             data.telephone, data.address, data.birthDate, data.emergencyName,
-            data.emergencyPhone, data.skill)
+            data.emergencyPhone, data.skill, guardianName = data.guardianName)
     }
     val memberFacade = MemberFacade(memberRepository, memberFactory, invitationCodes, identity, publisher, clock)
     val trails = linkedMapOf<String, Trail>()
@@ -86,13 +86,15 @@ class World {
     val emailService = EmailService { emails.add(it) }
     var forecast: Forecast? = Forecast()
     var weatherFails = false
-    val weatherService = WeatherService { _ ->
+    val weatherRequests = mutableListOf<Pair<String, LocalDate>>()
+    val weatherService = WeatherService { trailId, hikeDate ->
+        weatherRequests.add(trailId to hikeDate)
         if (weatherFails) error("Service météo indisponible") else forecast
     }
     val credentials = mutableMapOf<UUID, String>()
     val credentialService = CredentialService { id, _ -> credentials[id] = "hachage simulé (aucun mot de passe brut stocké)" }
     val notificationFacade = NotificationFacade(publisher, clock)
-    val browse = BrowseHikesImpl(hikeFacade, trailFacade, registrationFacade, memberFacade)
+    val browse = BrowseHikesImpl(hikeFacade, trailFacade, registrationFacade, memberFacade, clock)
     val register = RegisterHikerImpl(memberFacade, credentialService)
     val signUp = SignUpForHikeImpl(registrationFacade, memberFacade, emailService, notificationFacade)
     val cancelSignUp = CancelSignUpImpl(registrationFacade, memberFacade, emailService, notificationFacade)

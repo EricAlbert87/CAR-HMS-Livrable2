@@ -15,26 +15,30 @@ import java.util.UUID
 
 class BrowseHikesImpl(
     private val hikes: HikeFacade, private val trails: TrailFacade,
-    private val registrations: RegistrationFacade, private val members: MemberFacade
+    private val registrations: RegistrationFacade, private val members: MemberFacade,
+    private val clock: TimeProvider
 ) : BrowseHikes {
-    override fun browse(query: BrowseHikesQuery): List<HikeSummaryDto> = hikes.all()
-        .asSequence()
-        .filter { it.status == HikeStatus.OPEN || (query.includeFull && it.status == HikeStatus.FULL) }
-        .filter { query.date == null || it.startAt.toLocalDate() == query.date }
-        .filter { query.trailName == null || trails.get(it.trailId).name.contains(query.trailName, ignoreCase = true) }
-        .filter { query.difficulty == null || trails.get(it.trailId).difficulty == query.difficulty }
-        .sortedBy { it.startAt }
-        .map { hike ->
-            val trail = trails.get(hike.trailId)
-            HikeSummaryDto(hike.id, hike.title, trail.name, trail.difficulty,
-                hike.startAt, members.get(hike.organizerId).fullName,
-                registrations.freePlaces(hike), hike.status,
-                query.viewerId?.let { id ->
-                    val viewer = members.get(id)
-                    viewer.membership == MembershipStatus.ACTIVE &&
-                        trail.difficulty.ordinal <= viewer.skillLevel.ordinal + 1
-                })
-        }.toList()
+    override fun browse(query: BrowseHikesQuery): List<HikeSummaryDto> {
+        val now = clock.now()
+        return hikes.all().asSequence()
+            .filter { it.status == HikeStatus.OPEN || (query.includeFull && it.status == HikeStatus.FULL) }
+            .filter { now.isBefore(it.deadline) }
+            .filter { query.date == null || it.startAt.toLocalDate() == query.date }
+            .filter { query.trailName == null || trails.get(it.trailId).name.contains(query.trailName, ignoreCase = true) }
+            .filter { query.difficulty == null || trails.get(it.trailId).difficulty == query.difficulty }
+            .sortedBy { it.startAt }
+            .map { hike ->
+                val trail = trails.get(hike.trailId)
+                HikeSummaryDto(hike.id, hike.title, trail.name, trail.difficulty,
+                    hike.startAt, members.get(hike.organizerId).fullName,
+                    registrations.freePlaces(hike), hike.status,
+                    query.viewerId?.let { id ->
+                        val viewer = members.get(id)
+                        viewer.membership == MembershipStatus.ACTIVE &&
+                            trail.difficulty.ordinal <= viewer.skillLevel.ordinal + 1
+                    })
+            }.toList()
+    }
 }
 
 class RegisterHikerImpl(private val members: MemberFacade, private val credentials: CredentialService) : RegisterHiker {
@@ -107,7 +111,7 @@ class SendHikeReminderImpl(
         ensure(hike.status != HikeStatus.CANCELLED, "Randonnée annulée")
         ensure(hike.startAt.toLocalDate() == clock.now().toLocalDate().plusDays(1), "Rappel seulement la veille")
         val trail = trails.get(hike.trailId)
-        val forecast = runCatching { weather.forecast(hike.trailId) }.getOrNull()
+        val forecast = runCatching { weather.forecast(hike.trailId, hike.startAt.toLocalDate()) }.getOrNull()
         val warning = if (forecast?.rainExpected == true || forecast?.snowExpected == true)
             " Attention : pluie ou neige prévue." else ""
         for (registration in registrations.confirmed(hike.id)) {

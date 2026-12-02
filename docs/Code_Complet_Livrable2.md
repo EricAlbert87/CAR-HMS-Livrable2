@@ -1,6 +1,6 @@
 # Code complet — Livrable 2 CAR-HMS
 
-Les fichiers sont reproduits avec leur chemin exact, sans omission.
+Cette page conserve un instantané de la version initiale du livrable 2. Les fichiers de `src/` et la configuration Gradle à la racine du dépôt constituent la version actuelle.
 
 ## `build.gradle.kts`
 

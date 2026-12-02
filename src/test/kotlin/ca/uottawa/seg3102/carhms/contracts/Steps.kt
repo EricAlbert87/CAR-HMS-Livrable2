@@ -13,8 +13,7 @@ import java.time.LocalDate
 import java.util.UUID
 
 /**
- * Définitions des étapes du livrable 1. Une seule expression régulière route chaque
- * texte et rejette explicitement toute étape inconnue (aucun scénario ne passe silencieusement).
+ * Fixtures et assertions appelées par les correspondances exactes de StepBindings.
  */
 class Steps {
     private val w = World() // Nouveau contexte par scénario Cucumber
@@ -31,7 +30,7 @@ class Steps {
         failed = runCatching(action).exceptionOrNull()
     }
     private fun requireSuccess() = check(failed == null) { "Erreur inattendue : ${failed?.message}" }
-    private fun requireFailure() = check(failed != null) { "La commande aurait dû échouer" }
+    private fun requireFailure() = check(failed is DomainRuleException) { "Refus métier attendu, résultat : $failed" }
 
     private fun registrationQuery() = RegisterHikerQuery(
         "INVIT-2026", "nouveau@example.test", "motdepasse123", "Nouveau Membre",
@@ -41,6 +40,7 @@ class Steps {
     private fun createQuery() = CreateHikeQuery(w.organizer, "Nouvelle randonnée",
         "Sortie organisée", w.trailId, w.time.plusDays(8), 120, w.time.plusDays(3), 4)
     private fun currentHike() = w.hikes[w.hikeId]!!
+    private fun emailOf(memberId: UUID) = w.members.getValue(memberId).email
 
     // L'annotation Cucumber est la même pour Étant donné, Quand, Alors et Et.
     // En Gherkin, le mot-clé n'intervient pas dans la correspondance des étapes.
@@ -52,25 +52,37 @@ class Steps {
                 w.hikes[UUID(0, 52)] = currentHike().copy(id = UUID(0, 52), status = HikeStatus.CANCELLED, startAt = w.time.plusDays(1))
             }
             "des randonnées sur plusieurs sentiers et à diverses dates" -> {
-                w.trails["B"] = Trail("B", "Sentier B", TrailDifficulty.DIFFICULT, true, TrailSeason.YEAR_ROUND, "Départ B")
-                w.hikes[UUID(0, 53)] = currentHike().copy(id = UUID(0, 53), trailId = "B", startAt = w.time.plusDays(9))
+                val trail = w.trails.getValue(w.trailId)
+                w.trails["B"] = trail.copy(id = "B", name = "Sentier B")
+                w.trails["C"] = trail.copy(id = "C", difficulty = TrailDifficulty.DIFFICULT)
+                for (hike in listOf(
+                    currentHike().copy(id = UUID(0, 53), trailId = "B"),
+                    currentHike().copy(id = UUID(0, 54), trailId = "C"),
+                    currentHike().copy(id = UUID(0, 55), startAt = w.time.plusDays(9))
+                )) w.hikes[hike.id] = hike
             }
             "une randonnée complète dont la date limite d'inscription n'est pas atteinte" -> w.full()
+            "une randonnée complète dont la date limite d'inscription est atteinte" -> {
+                w.full()
+                w.time = currentHike().deadline
+            }
             "un visiteur parcourt les randonnées sans filtre" -> found = w.browse.browse(BrowseHikesQuery())
             "un visiteur demande le sentier « Sentier A », une date et la difficulté « FACILE »" ->
                 found = w.browse.browse(BrowseHikesQuery("Sentier A", currentHike().startAt.toLocalDate(), TrailDifficulty.EASY))
             "un visiteur parcourt les randonnées avec l'option « inclure les randonnées complètes »" ->
                 found = w.browse.browse(BrowseHikesQuery(includeFull = true))
             "les randonnées ouvertes sont présentées par date croissante" -> {
-                check(found.all { it.status == HikeStatus.OPEN }); check(found.map { it.startsAt } == found.map { it.startsAt }.sorted())
+                check(found.map { it.id } == listOf(UUID(0, 51), w.hikeId))
+                check(found.all { it.status == HikeStatus.OPEN })
             }
             "la randonnée annulée n'est pas présentée" -> check(found.none { it.status == HikeStatus.CANCELLED })
             "le nom du sentier, l'organisateur et les places disponibles sont indiqués" ->
                 check(found.all { it.trailName.isNotBlank() && it.organizerName.isNotBlank() && it.availablePlaces >= 0 })
             "seules les randonnées correspondant aux trois filtres sont présentées" ->
-                check(found.size == 1 && found.all { it.trailName == "Sentier A" && it.difficulty == TrailDifficulty.EASY })
+                check(found.map { it.id } == listOf(w.hikeId))
             "la randonnée complète est affichée avec zéro place disponible" ->
                 check(found.any { it.status == HikeStatus.FULL && it.availablePlaces == 0 })
+            "la randonnée complète n'est pas présentée" -> check(found.none { it.id == w.hikeId })
 
             // Enregistrer un randonneur
             "un code d'invitation valide et non utilisé", "une adresse courriel non enregistrée" -> Unit
@@ -80,10 +92,21 @@ class Steps {
             "le membre soumet ses données sans consentement du tuteur légal" -> attempt {
                 w.register.register(registrationQuery().copy(birthDate = LocalDate.of(2012, 1, 1), guardianName = null, guardianAcceptedWaiver = false))
             }
+            "le membre soumet ses données avec le nom et le consentement du tuteur légal" -> attempt {
+                resultId = w.register.register(registrationQuery().copy(
+                    birthDate = LocalDate.of(2012, 1, 1), guardianName = "Camille Tuteur", guardianAcceptedWaiver = true
+                ))
+            }
             "un membre tente de s'enregistrer" -> attempt { w.register.register(registrationQuery()) }
             "un compte de randonneur est créé avec une adhésion active" -> {
-                requireSuccess(); check(resultId != null && w.members[resultId]?.membership == MembershipStatus.ACTIVE)
+                requireSuccess()
+                val id = checkNotNull(resultId)
+                check(w.members[id]?.membership == MembershipStatus.ACTIVE)
+                check(Role.HIKER in w.permissions.getValue(id).roles)
+                check(id in w.credentials)
+                check(MemberChanged(id, id.toString(), w.time, "REGISTERED") in w.published)
             }
+            "le nom du tuteur légal est enregistré" -> check(w.members[resultId]?.guardianName == "Camille Tuteur")
             "le code d'invitation ne peut plus servir à une autre inscription" -> check("INVIT-2026" !in w.invitations)
             "la création du compte est refusée", "aucun compte de randonneur n'est créé" -> {
                 requireFailure(); check(w.members.size == 6)
@@ -95,7 +118,10 @@ class Steps {
             "un randonneur connecté dont l'adhésion est active" -> Unit
             "une randonnée admissible ouverte avec une place restante" -> w.seedRegistration(w.secondHiker, RegistrationStatus.CONFIRMED)
             "la date limite d'inscription n'est pas atteinte" -> check(w.time.isBefore(currentHike().deadline))
-            "une randonnée complète avant sa date limite" -> w.full()
+            "une randonnée complète avant sa date limite" -> {
+                w.full()
+                w.seedRegistration(w.otherOrganizer, RegistrationStatus.WAITLISTED, w.time.minusMinutes(1))
+            }
             "un randonneur connecté admissible sans inscription à cette randonnée" -> Unit
             "un randonneur dont l'adhésion est suspendue" -> w.members[w.hiker]!!.membership = MembershipStatus.SUSPENDED
             "un randonneur déjà inscrit à une randonnée" -> w.seedRegistration(w.hiker, RegistrationStatus.CONFIRMED)
@@ -112,10 +138,18 @@ class Steps {
             "la randonnée devient complète" -> check(currentHike().status == HikeStatus.FULL)
             "un courriel de confirmation est demandé" -> check(w.emails.any { it.body.contains("confirmée") })
             "il rejoint la fin de la liste d'attente horodatée" -> {
-                requireSuccess(); check(enrollment?.status == RegistrationStatus.WAITLISTED)
-                check(enrollment?.waitlistPosition == w.registrationFacade.waiting(w.hikeId).size)
+                requireSuccess()
+                val result = checkNotNull(enrollment)
+                check(result.status == RegistrationStatus.WAITLISTED && result.waitlistPosition == 2)
+                val registration = w.registrations.getValue(result.registrationId)
+                check(registration.hikerId == w.hiker && registration.hikeId == w.hikeId)
+                check(registration.status == RegistrationStatus.WAITLISTED && registration.registeredAt == w.time)
             }
-            "sa position lui est communiquée" -> check(w.emails.any { it.body.contains("Position") })
+            "sa position lui est communiquée" -> {
+                val message = w.emails.single()
+                check(message.recipient == emailOf(w.hiker))
+                check(message.body.contains("Position dans la liste d'attente : 2"))
+            }
             "l'inscription est refusée" -> requireFailure()
             "aucune deuxième inscription active n'est créée" -> {
                 requireFailure(); check(w.registrationFacade.forHike(w.hikeId).count { it.hikerId == w.hiker && it.status != RegistrationStatus.CANCELLED } == 1)
@@ -237,14 +271,24 @@ class Steps {
             "le service météorologique est indisponible" -> w.weatherFails = true
             "le système prépare les rappels", "le système prépare le rappel" -> attempt { w.remind.send(SendHikeReminderQuery(w.hikeId)) }
             "chaque inscrit confirmé reçoit un rappel avec les détails de la randonnée" -> {
-                requireSuccess(); check(w.emails.size == 2)
-                check(w.emails.all { it.body.contains("Sentier A") && it.body.contains("Stationnement A") })
+                requireSuccess()
+                val hike = currentHike()
+                check(w.weatherRequests == listOf(hike.trailId to hike.startAt.toLocalDate()))
+                val recipients = listOf(emailOf(w.hiker), emailOf(w.secondHiker)).sorted()
+                check(w.emails.map { it.recipient }.sorted() == recipients)
+                check(w.emails.all { message ->
+                    listOf(hike.startAt.toString(), "Sentier A", "Stationnement A").all { it in message.body }
+                })
+                val notices = w.published.filterIsInstance<NotificationRequested>()
+                check(notices.map { it.recipient }.sorted() == recipients)
             }
             "le message contient un avertissement météorologique" -> check(w.emails.all { it.body.contains("pluie ou neige") })
             "aucun inscrit uniquement en attente ne reçoit ce rappel" ->
                 check(w.emails.none { it.recipient == w.members[w.thirdHiker]!!.email })
             "le rappel est envoyé sans avertissement météorologique" -> {
-                requireSuccess(); check(w.emails.size == 1 && w.emails.none { it.body.contains("pluie ou neige") })
+                requireSuccess()
+                val message = w.emails.single()
+                check(message.recipient == emailOf(w.hiker) && "pluie ou neige" !in message.body)
             }
 
             // Créer une randonnée

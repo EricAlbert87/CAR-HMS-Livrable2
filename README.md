@@ -1,52 +1,35 @@
 # CAR-HMS — Livrable 2 — SEG 3502
 
-Point de départ : contenu du ZIP du Livrable 1 fourni par l'équipe.
+Le [rapport du livrable 2](docs/Livrable2.md) présente le domaine, les diagrammes UML et la validation des contrats Cucumber.
 
-## Contenu
+## Exécuter les contrats
 
-- `docs/Livrable2.md` : rapport Markdown à personnaliser, avec sections UML **réservées au travail de l'équipe** conformément à la restriction de l'énoncé.
-- `src/main/kotlin/.../domain` : entités, objets-valeurs, événements, façades, contrats de fabriques et dépôts.
-- `src/main/kotlin/.../application/usecases/implementation` : neuf implémentations de cas d'utilisation.
-- `src/main/kotlin/.../application/services` : interfaces des services externes.
-- `src/test/resources/contracts` : onze fonctionnalités Cucumber, trente scénarios.
-- `src/test/kotlin/.../contracts` : doubles de test, étapes et suite Cucumber.
+Installer un JDK 21, puis exécuter les commandes à la racine du dépôt. Le wrapper fourni télécharge Gradle 8.14.3 à la première exécution.
 
-## Exécuter les tests sur votre ordinateur
+Sous Windows (PowerShell) :
 
-1. Installer **Java 21** et **Gradle 8.14.3** si nécessaire.
-2. Dans le répertoire du projet :
-
-```bash
-gradle wrapper --gradle-version 8.14.3
-./gradlew compileKotlin
-./gradlew test
+```powershell
+.\gradlew.bat clean compileKotlin test
 ```
 
-> Le ZIP original du Livrable 1 ne contenait pas de wrapper Gradle. Les fichiers
-> `gradlew`, `gradlew.bat` et `gradle/wrapper/*` doivent donc être générés et
-> conservés dans le dépôt pour répondre exactement à la commande demandée.
-
-Les dépendances téléchargées via Gradle sont nécessaires à l'exécution réelle
-avec le moteur Cucumber/JUnit. Cette exécution n'a pas pu être réalisée dans
-l'environnement de génération, où Gradle et l'accès aux dépôts de dépendances
-ne sont pas disponibles. Les sources Kotlin non dépendantes de bibliothèques
-externes ont été compilées et les 30 scénarios parcourus avec un banc d'essai
-local : 30 succès.
-
-## Modification des scénarios
-
-Après toute modification d'un fichier `.feature`, synchroniser les définitions
-d'étapes exactes à l'aide de :
+Sous macOS ou Linux :
 
 ```bash
-python3 scripts/generate_step_bindings.py
+./gradlew clean compileKotlin test
 ```
 
-Ajouter ensuite la logique et les assertions de la nouvelle étape dans
-`src/test/kotlin/.../contracts/Steps.kt`.
+Le rapport HTML est généré dans `build/reports/tests/test/index.html`. Les résultats de la dernière vérification locale figurent dans [les notes de vérification](docs/verification-locale.md).
 
-## Bonus GitHub Actions
+## Démarrer l'application
 
-Workflow facultatif `workflow_dispatch` dans `.github/workflows/`.
-Son historique de tests échoués **doit précéder** celui des tests réussis,
-conformément à l'énoncé. Ne pas inventer de liens d'exécution.
+Sous PowerShell, lancer `.\gradlew.bat bootRun`. Sous macOS ou Linux, lancer `./gradlew bootRun`.
+
+Le message `Started CarHmsApplicationKt` confirme le démarrage de Spring Boot. Le processus se termine ensuite, car ce livrable contient le domaine et les commandes sans serveur HTTP. Les scénarios Cucumber exécutent les cas d'utilisation avec des doubles en mémoire.
+
+## Sources
+
+- `src/main/kotlin/` contient les sous-domaines, les façades, les interfaces de services et les implémentations des commandes.
+- `src/test/resources/contracts/` contient les onze fonctionnalités Cucumber.
+- `src/test/kotlin/` contient la suite Cucumber, les étapes et les doubles de test.
+
+Après une modification des fichiers `.feature`, lancer `python3 scripts/generate_step_bindings.py` avec Python 3, puis mettre à jour les assertions dans `src/test/kotlin/ca/uottawa/seg3102/carhms/contracts/Steps.kt`.
